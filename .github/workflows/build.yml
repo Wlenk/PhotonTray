@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-26-intel # Builds for both. The Arm machines are often out of capacity.
     steps:
       - uses: actions/checkout@v4
         with:
