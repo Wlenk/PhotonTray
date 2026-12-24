@@ -1,0 +1,63 @@
+name: build-macos
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build core
+        run: sh core/build.sh
+      - name: Test the core with the interface's reader
+        run: |
+          ./build/PhotonCore --once
+          sh ui/tests/run.sh build/PhotonCore
+          sh ui/tests/run.sh examples/minimal_core.py
+      - name: Build app
+        run: PHOTON_CORE_BUILD_SCRIPT=core/build.sh sh ui/build-mac.sh
+      - name: Verify app
+        run: |
+          test -x ui/PhotonTray.app/Contents/MacOS/PhotonTray
+          test -x ui/PhotonTray.app/Contents/MacOS/PhotonCore
+          codesign --verify --strict ui/PhotonTray.app
+          for program in PhotonTray PhotonCore; do
+            lipo ui/PhotonTray.app/Contents/MacOS/$program -verify_arch arm64 x86_64
+          done
+          ditto -c -k --keepParent ui/PhotonTray.app PhotonTray-macos-universal.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotonTray-macos-universal
+          path: PhotonTray-macos-universal.zip
+          if-no-files-found: error
+      - name: Build with a core inside the app
+        run: PHOTON_BUILT_IN=examples/BuiltInCore.m sh ui/build-mac.sh
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PhotonTray-macos-universal
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --generate-notes
+          gh release upload "$TAG" PhotonTray-macos-universal.zip --clobber
